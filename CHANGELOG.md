@@ -1,3 +1,10 @@
+## [1.6.1](https://github.com/SkullNetwork/templates/compare/v1.6.0...v1.6.1) (2026-12-08)
+
+### fix
+
+* add user permissions for testssl.sh execution in security audit workflow ([](https://github.com/SkullNetwork/templates/commit/7ce6a17c1c188cbd2a9ba40f97e2341974a02896))
+* enhance Cloudflare Pages security audit workflow with detailed scan summaries and failure handling ([](https://github.com/SkullNetwork/templates/commit/56f5dfd8ffdc8a0dd00c95089ccca610cfee9497))
+
 ## [1.6.0](https://github.com/SkullNetwork/templates/compare/v1.5.0...v1.6.0) (2026-12-08)
 
 ### feat
