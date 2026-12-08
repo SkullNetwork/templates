@@ -34,7 +34,7 @@ jobs:
 
       - name: Generar cambios con GitHub Models
         id: generate
-        uses: SkullNetwork/templates/.github/actions/ai-seo@main
+        uses: SkullNetwork/templates/.github/actions/ai-seo@stable
         with:
           github-token: ${{ secrets.CALLER_GITHUB_TOKEN }}
           issue-title: ${{ github.event.issue.title }}
@@ -77,7 +77,7 @@ jobs:
           commit-message: ${{ steps.result.outputs.commit_message }}
           branch: ai/seo-issue-${{ github.event.issue.number }}
           delete-branch: true
-          title: 'SEO: ${{ github.event.issue.title }}'
+          title: "SEO: ${{ github.event.issue.title }}"
           draft: true
           body: |
             ## Resumen
