@@ -11,7 +11,7 @@ each consumer repository:
 ```yaml
 jobs:
   validate:
-    uses: SkullNetwork/templates/.github/workflows/terraform-validate.yml@main
+    uses: SkullNetwork/templates/.github/workflows/terraform-validate.yml@v1.0.0
     secrets:
       CALLER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TF_STATE_ENCRYPTION_KEY: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
@@ -23,9 +23,10 @@ explicitly; `secrets: inherit` is limited to the same organization or enterprise
 Keep credentials in the consumer repositories, not here. The `GITHUB_TOKEN`
 is passed under the non-reserved `CALLER_GITHUB_TOKEN` secret name.
 
-The shared workflows call composite actions from this repository at `@main`.
-These floating references pick up central changes on the next run. Protect the
-default branch and review changes carefully.
+The callers pin the reusable workflows to a release tag. Upgrade the tag in each
+consumer when adopting a new release. The reusable workflows currently reference
+composite actions at `@main`, so those action implementations can still change
+independently of the pinned workflow tag.
 
 ## Shared workflows
 
