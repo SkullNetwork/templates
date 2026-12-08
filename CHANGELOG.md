@@ -1,3 +1,10 @@
+## [1.5.0](https://github.com/SkullNetwork/templates/compare/v1.4.0...v1.5.0) (2026-12-08)
+
+### feat
+
+* add social preview image for enhanced visibility ([](https://github.com/SkullNetwork/templates/commit/811f49d73db3109a5f7900853daf9607e2beb8b4))
+* enhance release workflow with GitHub App token and update README for clarity ([](https://github.com/SkullNetwork/templates/commit/97ced5083ad4cae4aac8adf485e884cc217481be))
+
 ## [1.4.0](https://github.com/SkullNetwork/templates/compare/v1.3.0...v1.4.0) (2026-12-08)
 
 ### feat
