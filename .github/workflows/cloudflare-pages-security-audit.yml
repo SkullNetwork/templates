@@ -78,6 +78,7 @@ jobs:
           exit "$testssl_status"
 
       - name: Añadir resumen del job
+        id: summary
         if: always()
         env:
           LIVE_CHECK_STATUS: ${{ steps.live_check.outcome }}
@@ -101,12 +102,45 @@ jobs:
               format_status "$1"
             fi
           }
+          security_findings=false
+          if [[ -s "reports/${TARGET_HOST}/testssl.json" ]]; then
+            if jq -e '
+              def findings:
+                .scanResult[]?
+                | if has("targetHost") then
+                    to_entries[]
+                    | select(.value | type == "array")
+                    | .value[]?
+                  else . end;
+              [findings | select(
+                .severity == "LOW" or
+                .severity == "MEDIUM" or
+                .severity == "HIGH" or
+                .severity == "CRITICAL"
+              )] | length > 0
+            ' "reports/${TARGET_HOST}/testssl.json" > /dev/null; then
+              security_findings=true
+            else
+              jq_status=$?
+              if [[ "$jq_status" -ne 1 ]]; then
+                echo "::error::No se pudo evaluar el informe JSON de testssl.sh."
+                exit "$jq_status"
+              fi
+            fi
+          fi
+          echo "security_findings=${security_findings}" >> "$GITHUB_OUTPUT"
           {
             echo "| Escaneo | Estado |"
             echo "| --- | --- |"
             printf "| Comprobación en vivo | %s |\n" "$(format_report_status "$LIVE_CHECK_STATUS" "reports/${TARGET_HOST}/live-check.md")"
             printf "| Mozilla Observatory | %s |\n" "$(format_report_status "$OBSERVATORY_STATUS" "reports/${TARGET_HOST}/observatory.md")"
-            if [[ -s "reports/${TARGET_HOST}/testssl.json" || -s "reports/${TARGET_HOST}/testssl.log" ]]; then
+            if [[ "$security_findings" == "true" ]]; then
+              if [[ "$TESTSSL_STATUS" == "failure" ]]; then
+                printf "| testssl.sh | ❌ Hallazgos (código %s) |\n" "${TESTSSL_EXIT_CODE:-desconocido}"
+              else
+                printf "| testssl.sh | ❌ Hallazgos de seguridad |\n"
+              fi
+            elif [[ -s "reports/${TARGET_HOST}/testssl.json" || -s "reports/${TARGET_HOST}/testssl.log" ]]; then
               printf "| testssl.sh | %s (código %s) |\n" "$(format_status "$TESTSSL_STATUS")" "${TESTSSL_EXIT_CODE:-desconocido}"
             else
               printf "| testssl.sh | %s |\n" "$(format_report_status "$TESTSSL_STATUS" "reports/${TARGET_HOST}/testssl.json")"
@@ -238,8 +272,13 @@ jobs:
           OBSERVATORY_STATUS: ${{ steps.observatory.outcome }}
           TESTSSL_STATUS: ${{ steps.testssl.outcome }}
           TESTSSL_EXIT_CODE: ${{ steps.testssl.outputs.exit_code }}
+          TESTSSL_SECURITY_FINDINGS: ${{ steps.summary.outputs.security_findings }}
+          SUMMARY_STATUS: ${{ steps.summary.outcome }}
         run: |
           failed=0
+          if [[ "$SUMMARY_STATUS" == "failure" ]]; then
+            failed=1
+          fi
           if [[ "$LIVE_CHECK_STATUS" == "failure" || \
                 ( "$LIVE_CHECK_STATUS" == "success" && ! -s "reports/${TARGET_HOST}/live-check.md" ) ]]; then
             echo "::error::La comprobación en vivo falló o no generó informe."
@@ -250,15 +289,26 @@ jobs:
             echo "::error::Mozilla Observatory falló o no generó informe."
             failed=1
           fi
-          if [[ "$TESTSSL_STATUS" == "failure" || \
-                ( "$TESTSSL_STATUS" == "success" && \
+          if [[ "$TESTSSL_STATUS" == "failure" ]]; then
+            if [[ "$TESTSSL_SECURITY_FINDINGS" == "true" ]]; then
+              echo "::error::testssl.sh generó un informe con hallazgos de seguridad y terminó con código ${TESTSSL_EXIT_CODE:-desconocido}."
+            elif [[ -s "reports/${TARGET_HOST}/testssl.json" || -s "reports/${TARGET_HOST}/testssl.log" ]]; then
+              echo "::error::testssl.sh terminó con código ${TESTSSL_EXIT_CODE:-desconocido} y generó informe; revisa posibles comprobaciones incompletas."
+            else
+              echo "::error::testssl.sh terminó con código ${TESTSSL_EXIT_CODE:-desconocido} y no generó informe."
+            fi
+            failed=1
+          elif [[ "$TESTSSL_STATUS" == "success" && \
                   ! -s "reports/${TARGET_HOST}/testssl.json" && \
-                  ! -s "reports/${TARGET_HOST}/testssl.log" ) ]]; then
-            echo "::error::testssl.sh falló (código ${TESTSSL_EXIT_CODE:-desconocido}) o no generó un informe."
+                  ! -s "reports/${TARGET_HOST}/testssl.log" ]]; then
+            echo "::error::testssl.sh terminó correctamente pero no generó ningún informe."
+            failed=1
+          elif [[ "$TESTSSL_SECURITY_FINDINGS" == "true" ]]; then
+            echo "::error::testssl.sh detectó hallazgos de seguridad; la política exige que el job falle."
             failed=1
           fi
           if [[ "$failed" == "1" ]]; then
-            echo "::error::Uno o más escaneos fallaron; consulta el summary y los artifacts."
+            echo "La auditoría se marca como fallida; consulta las anotaciones y el summary."
             exit 1
           fi
 

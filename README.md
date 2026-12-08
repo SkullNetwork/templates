@@ -59,9 +59,9 @@ each `url`, `host`, and optional `canonical_url`. The caller defines its own
 domains; each full HTTPS URL is passed to Mozilla Observatory and TLS checks use
 the pinned `drwetter/testssl.sh:3.2` image. The consolidated workflow summary
 includes each scanner's status and results.
-testssl findings are rendered as readable tables; the full JSON and log remain
-available in the uploaded artifacts. Failed scans mark the job as failed after
-reports are uploaded.
+testssl findings are rendered as readable tables; findings with severity LOW or
+higher fail the audit. The full JSON and log remain available in the uploaded
+artifacts, and scanner errors remain failures even when a partial report exists.
 
 `cloudflare-deploy.yml` is called with `worker_config` for a Worker, `pages_project`
 for Pages, or both. It uses the caller repository's `CLOUDFLARE_API_TOKEN` secret
