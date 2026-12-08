@@ -1,3 +1,9 @@
+## [1.3.0](https://github.com/SkullNetwork/templates/compare/v1.2.0...v1.3.0) (2026-12-08)
+
+### feat
+
+* update Gitleaks action reference to stable version; add pull request template for better documentation ([](https://github.com/SkullNetwork/templates/commit/c6ab9af821bd7be4780f0142b6214cb4e4971aac))
+
 ## [1.2.0](https://github.com/SkullNetwork/templates/compare/v1.1.0...v1.2.0) (2026-12-08)
 
 ### feat
