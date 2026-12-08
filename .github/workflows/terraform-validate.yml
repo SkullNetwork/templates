@@ -1,0 +1,283 @@
+name: Terraform Validate
+
+on:
+  workflow_call:
+    secrets:
+      GITHUB_TOKEN:
+        required: true
+      TF_STATE_ENCRYPTION_KEY:
+        required: true
+      CLOUDFLARE_API_TOKEN:
+        required: true
+
+concurrency:
+  group: terraform-state
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  actions: read
+
+jobs:
+  validate:
+    name: Validate Terraform
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download Terraform state
+        uses: badgerhobbs/terraform-state@v2
+        with:
+          encryption_key: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
+          operation: download
+          location: artifact
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+
+      - name: Terraform Format Check
+        id: fmt
+        continue-on-error: true
+        run: |
+          if terraform fmt -check -recursive; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Terraform Init
+        id: init
+        continue-on-error: true
+        run: |
+          if terraform init -input=false; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Terraform Validate
+        id: validate
+        if: steps.init.outputs.status == 'success'
+        continue-on-error: true
+        run: |
+          if terraform validate -no-color; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Terraform Plan
+        id: plan
+        if: steps.validate.outputs.status == 'success'
+        continue-on-error: true
+        run: |
+          set +o pipefail
+          set +e
+          # Color en logs del job; plan.txt sin ANSI para summary, artefacto y comentario PR.
+          script -efq -c "terraform plan -input=false" /dev/null 2>&1 \
+            | tee >(sed -E 's/\x1B\[[0-9;]*[mK]//g' > plan.txt)
+          PLAN_EXIT=${PIPESTATUS[0]}
+          if [ "$PLAN_EXIT" -eq 0 ] || [ "$PLAN_EXIT" -eq 2 ]; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TERM: xterm-256color
+
+      - name: Prepare plan output
+        if: always() && steps.plan.outputs.status != 'skipped'
+        uses: SkullNetwork/templates/.github/actions/terraform-format-plan@main
+
+      - name: Plan job summary
+        if: always() && steps.plan.outputs.status != 'skipped'
+        run: |
+          if [ ! -f plan-diff.txt ]; then
+            echo "plan-diff.txt no disponible" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### Terraform Plan (completo)"
+            echo '```diff'
+            cat plan-diff.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload plan artifact
+        if: always() && steps.plan.outputs.status != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: terraform-plan-pr-${{ github.event.pull_request.number }}
+          path: |
+            plan.txt
+            plan-diff.txt
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@v6
+
+      - name: TFLint
+        id: tflint
+        continue-on-error: true
+        run: |
+          set +o pipefail
+          tflint --minimum-failure-severity=error 2>&1 | tee tflint.txt
+          TFLINT_EXIT=${PIPESTATUS[0]}
+
+          if [ "$TFLINT_EXIT" -ne 0 ]; then
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+          elif grep -qE '(^Warning:|Warning: )' tflint.txt; then
+            echo "status=warning" >> "$GITHUB_OUTPUT"
+            while IFS= read -r line; do
+              [ -n "$line" ] && echo "::warning::${line}"
+            done < <(grep -E '(^Warning:|Warning: )' tflint.txt || true)
+          else
+            echo "status=success" >> "$GITHUB_OUTPUT"
+          fi
+
+          {
+            echo "### TFLint"
+            if [ "$(grep -c . tflint.txt 2>/dev/null || echo 0)" -gt 0 ]; then
+              echo '```'
+              cat tflint.txt
+              echo '```'
+            else
+              echo "Sin incidencias."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment PR
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v8
+        env:
+          FMT_STATUS: ${{ steps.fmt.outputs.status }}
+          INIT_STATUS: ${{ steps.init.outputs.status }}
+          VALIDATE_STATUS: ${{ steps.validate.outputs.status }}
+          PLAN_STATUS: ${{ steps.plan.outputs.status }}
+          TFLINT_STATUS: ${{ steps.tflint.outputs.status }}
+        with:
+          script: |
+            const status = (value) => value || 'skipped';
+            const icon = (value) => {
+              switch (status(value)) {
+                case 'success': return '✅';
+                case 'warning': return '⚠️';
+                case 'skipped': return '⏭️';
+                default: return '❌';
+              }
+            };
+
+            const fs = require('fs');
+
+            // GitHub limita los comentarios de issue/PR a 65536 caracteres.
+            const readFile = (path, { maxLength = 12000, tailLength = 0 } = {}) => {
+              try {
+                const raw = fs.readFileSync(path, 'utf8');
+                if (raw.length <= maxLength) return raw;
+                if (tailLength > 0 && maxLength > tailLength + 200) {
+                  const headLength = maxLength - tailLength - 120;
+                  const omitted = raw.length - headLength - tailLength;
+                  return [
+                    raw.slice(0, headLength),
+                    `\n... [${omitted} caracteres omitidos] ...\n`,
+                    raw.slice(-tailLength),
+                  ].join('');
+                }
+                return raw.slice(0, maxLength) + '\n\n... (truncado)';
+              } catch {
+                return 'Output not available';
+              }
+            };
+
+            const planPath = fs.existsSync('plan-diff.txt') ? 'plan-diff.txt' : 'plan.txt';
+            const planOutput = status(process.env.PLAN_STATUS) === 'skipped'
+              ? '_Omitido: validate no pasó._'
+              : readFile(planPath, { maxLength: 48000, tailLength: 12000 });
+            const tflintOutput = readFile('tflint.txt', { maxLength: 8000 });
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const updatedAt = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+
+            const body = [
+              '## Terraform Validation',
+              '',
+              `_Actualizado: ${updatedAt} — [ver workflow](${runUrl})_`,
+              '| Check | Result |',
+              '|-------|--------|',
+              `| Format | ${icon(process.env.FMT_STATUS)} ${status(process.env.FMT_STATUS)} |`,
+              `| Init | ${icon(process.env.INIT_STATUS)} ${status(process.env.INIT_STATUS)} |`,
+              `| Validate | ${icon(process.env.VALIDATE_STATUS)} ${status(process.env.VALIDATE_STATUS)} |`,
+              `| Plan | ${icon(process.env.PLAN_STATUS)} ${status(process.env.PLAN_STATUS)} |`,
+              `| TFLint | ${icon(process.env.TFLINT_STATUS)} ${status(process.env.TFLINT_STATUS)} |`,
+              '',
+              `> Plan completo: [job summary](${runUrl}) y artefacto **terraform-plan-pr-${{ github.event.pull_request.number }}** del workflow.`,
+              '',
+              '<details>',
+              '<summary>Plan output (state remoto)</summary>',
+              '',
+              '```diff',
+              planOutput,
+              '```',
+              '',
+              '</details>',
+              '',
+              '<details>',
+              '<summary>TFLint output</summary>',
+              '',
+              '```',
+              tflintOutput,
+              '```',
+              '',
+              '</details>',
+            ].join('\n');
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+
+            const existing = comments.find((comment) =>
+              comment.body.includes('## Terraform Validation')
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Fail if any check failed
+        if: always()
+        run: |
+          failed=false
+          for status in \
+            "${{ steps.fmt.outputs.status }}" \
+            "${{ steps.init.outputs.status }}" \
+            "${{ steps.validate.outputs.status }}" \
+            "${{ steps.plan.outputs.status }}" \
+            "${{ steps.tflint.outputs.status }}"; do
+            if [ "$status" = "failure" ]; then
+              failed=true
+            fi
+          done
+          if [ "$failed" = "true" ]; then
+            exit 1
+          fi

@@ -1,0 +1,99 @@
+name: Upload Terraform State
+
+# Sincroniza el artefacto "Encrypted Terraform State" de GitHub Actions
+# (mismo destino que usa terraform.yml tras cada apply).
+#
+# El state NUNCA se guarda en el repo. Este workflow solo sube al artefacto.
+#
+# Uso tras un apply local:
+#   1. openssl enc -e -aes256 -in terraform.tfstate -out terraform.tfstate.encrypted -k "$TF_STATE_ENCRYPTION_KEY"
+#   2. Sube terraform.tfstate.encrypted a una URL HTTPS temporal (o deja el fichero en el repo con git add -f, ver abajo)
+#   3. Actions → Upload Terraform State → Run workflow
+#
+# Opción A — URL temporal (recomendada, sin commitear al repo):
+#   Indica la URL en el input encrypted_state_url
+#
+# Opción B — Fichero en el checkout (solo puntual):
+#   git add -f terraform.tfstate.encrypted && git push && Run workflow (sin URL)
+#   Borra el fichero del repo inmediatamente después
+
+on:
+  workflow_call:
+    inputs:
+      encrypted_state_url:
+        description: "URL HTTPS al fichero terraform.tfstate.encrypted (opcional si está en el repo)"
+        required: false
+        type: string
+    secrets:
+      GITHUB_TOKEN:
+        required: true
+      TF_STATE_ENCRYPTION_KEY:
+        required: true
+
+concurrency:
+  group: terraform-state
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  upload:
+    name: Upload state artifact
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download encrypted state from URL
+        if: inputs.encrypted_state_url != ''
+        env:
+          STATE_URL: ${{ inputs.encrypted_state_url }}
+        run: |
+          set -euo pipefail
+          url="$STATE_URL"
+          # Nextcloud: la URL de compartir devuelve HTML; hace falta /download
+          if [[ "$url" == *"index.php/s/"* && "$url" != */download* ]]; then
+            url="${url%/}/download"
+            echo "Nextcloud detectado, usando URL directa: $url"
+          fi
+          curl -fsSL "$url" -o terraform.tfstate.encrypted
+
+      - name: Verify encrypted state file
+        run: |
+          set -euo pipefail
+          if [[ ! -f terraform.tfstate.encrypted ]]; then
+            echo "::error::No hay terraform.tfstate.encrypted en el checkout."
+            echo "Indica encrypted_state_url (Nextcloud: .../s/TOKEN/download) o haz git add -f del fichero."
+            exit 1
+          fi
+          if [[ ! -s terraform.tfstate.encrypted ]]; then
+            echo "::error::terraform.tfstate.encrypted no existe o está vacío."
+            echo "Si usas Nextcloud, la URL debe terminar en /download"
+            exit 1
+          fi
+          if ! head -c 8 terraform.tfstate.encrypted | grep -q 'Salted__'; then
+            echo "::error::El fichero descargado no es un state cifrado con OpenSSL (cabecera Salted__ ausente)."
+            echo "Probablemente se descargó la página HTML del enlace de compartir."
+            file terraform.tfstate.encrypted || true
+            exit 1
+          fi
+          echo "Fichero cifrado válido ($(wc -c < terraform.tfstate.encrypted) bytes)"
+
+      - name: Decrypt state
+        env:
+          TF_STATE_ENCRYPTION_KEY: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
+        run: |
+          openssl enc -d -aes256 \
+            -in terraform.tfstate.encrypted \
+            -out terraform.tfstate \
+            -k "$TF_STATE_ENCRYPTION_KEY"
+
+      - name: Upload to GitHub Actions artifact
+        uses: badgerhobbs/terraform-state@v2
+        with:
+          encryption_key: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
+          operation: upload
+          location: artifact
+          github_token: ${{ secrets.GITHUB_TOKEN }}

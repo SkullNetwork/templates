@@ -1,0 +1,217 @@
+name: Terraform
+
+on:
+  workflow_call:
+    secrets:
+      GITHUB_TOKEN:
+        required: true
+      TF_STATE_ENCRYPTION_KEY:
+        required: true
+      CLOUDFLARE_API_TOKEN:
+        required: true
+
+concurrency:
+  group: terraform-state
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: read
+  issues: write
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      has_changes: ${{ steps.plan.outputs.has_changes }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download Terraform state
+        uses: badgerhobbs/terraform-state@v2
+        with:
+          encryption_key: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
+          operation: download
+          location: artifact
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          # El wrapper normaliza el exit code de plan y impide detectar cambios (exit 2).
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      - name: Terraform Plan
+        id: plan
+        run: |
+          set +e
+          script -efq -c "terraform plan -input=false -detailed-exitcode -out=tfplan" /dev/null 2>&1 | tee plan.txt
+          PLAN_EXIT=${PIPESTATUS[0]}
+          echo "exitcode=$PLAN_EXIT" >> "$GITHUB_OUTPUT"
+          echo "plan_exit_code=$PLAN_EXIT"
+          if [ "$PLAN_EXIT" -eq 2 ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          elif [ "$PLAN_EXIT" -eq 0 ]; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            exit "$PLAN_EXIT"
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TERM: xterm-256color
+
+      - name: Upload plan artifact
+        if: steps.plan.outputs.has_changes == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tfplan
+          path: tfplan
+          retention-days: 5
+
+      - name: Prepare plan output for approval
+        if: steps.plan.outputs.has_changes == 'true'
+        uses: SkullNetwork/templates/.github/actions/terraform-format-plan@main
+
+      - name: Upload plan text artifact
+        if: steps.plan.outputs.has_changes == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: terraform-plan-summary
+          path: |
+            plan.txt
+            plan-diff.txt
+          retention-days: 5
+          if-no-files-found: ignore
+
+      - name: No changes detected
+        if: steps.plan.outputs.has_changes != 'true'
+        run: echo "No hay cambios en el plan. Se omiten Approve y Apply."
+
+  approve:
+    name: Approve
+    needs: plan
+    if: needs.plan.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download plan summary
+        uses: actions/download-artifact@v7
+        with:
+          name: terraform-plan-summary
+
+      - name: Build approval issue body
+        id: approval_body
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          PLAN_FILE="plan-diff.txt"
+          if [ ! -f "$PLAN_FILE" ]; then
+            PLAN_FILE="plan.txt"
+          fi
+          if [ -f "$PLAN_FILE" ]; then
+            sed -E 's/\x1B\[[0-9;]*[mK]//g' "$PLAN_FILE" > plan-clean.txt
+          else
+            echo "_Plan text no disponible (ver job Plan)._"> plan-clean.txt
+          fi
+          node <<'NODE'
+          const fs = require('fs');
+          const max = 48000;
+          let plan = fs.readFileSync('plan-clean.txt', 'utf8');
+          if (plan.length > max) {
+            plan = plan.slice(0, max) + '\n\n... (plan truncado; ver workflow run)';
+          }
+          const runUrl = process.env.RUN_URL;
+          const ref = process.env.REF_NAME;
+          const sha = process.env.COMMIT_SHA;
+          const body = [
+            'Revisa el plan antes de aprobar.',
+            '',
+            `- Rama: \`${ref}\``,
+            `- Commit: \`${sha}\``,
+            `- Workflow: ${runUrl}`,
+            '',
+            'Comenta **approve** para ejecutar el apply o **deny** para cancelar.',
+            '',
+            '<details>',
+            '<summary>Terraform plan</summary>',
+            '',
+            '```diff',
+            plan,
+            '```',
+            '',
+            '</details>',
+          ].join('\n');
+          const delim = `ISSUE_BODY_${Date.now()}`;
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `body<<${delim}\n${body}\n${delim}\n`
+          );
+          NODE
+
+      - name: Await manual approval
+        uses: trstringer/manual-approval@v1
+        with:
+          secret: ${{ secrets.GITHUB_TOKEN }}
+          approvers: ${{ vars.TF_APPROVERS }}
+          minimum-approvals: 1
+          issue-title: "Aprobar Terraform Apply — ${{ github.ref_name }} (run #${{ github.run_number }})"
+          issue-body: ${{ steps.approval_body.outputs.body }}
+
+  apply:
+    name: Apply
+    needs: approve
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: tfplan
+
+      - name: Download Terraform state
+        uses: badgerhobbs/terraform-state@v2
+        with:
+          encryption_key: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
+          operation: download
+          location: artifact
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      - name: Terraform Apply
+        id: apply
+        run: terraform apply -input=false -auto-approve tfplan
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      # Guardar state aunque el apply falle a medias (recursos creados antes del error).
+      - name: Upload Terraform state
+        if: always() && steps.apply.outcome != 'skipped'
+        uses: badgerhobbs/terraform-state@v2
+        with:
+          encryption_key: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
+          operation: upload
+          location: artifact
+          github_token: ${{ secrets.GITHUB_TOKEN }}

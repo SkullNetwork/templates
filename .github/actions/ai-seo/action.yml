@@ -1,0 +1,44 @@
+name: Generate AI SEO changes
+description: Generate SEO changes from issue context using GitHub Models
+
+inputs:
+  github-token:
+    description: Token with models:read permission
+    required: true
+  issue-title:
+    description: Issue title
+    required: true
+  issue-body:
+    description: Issue body
+    required: false
+    default: ''
+  issue-number:
+    description: Issue number
+    required: true
+  model:
+    description: GitHub Models model identifier
+    required: false
+    default: openai/gpt-4o-mini
+
+runs:
+  using: composite
+  steps:
+    - name: Generate SEO changes
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        ISSUE_TITLE: ${{ inputs.issue-title }}
+        ISSUE_BODY: ${{ inputs.issue-body }}
+        ISSUE_NUMBER: ${{ inputs.issue-number }}
+        MODEL: ${{ inputs.model }}
+      run: node "$GITHUB_ACTION_PATH/ai-seo.mjs"
+    - name: Validate changed _headers
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        if node -e "const r=require('./.github/ai-seo-result.json'); process.exit((r.changed_files||[]).includes('_headers')?0:1)"; then
+          bash "$GITHUB_ACTION_PATH/../validate-headers/validate-headers.sh"
+        else
+          echo "Sin cambios en _headers; se omite validacion"
+        fi

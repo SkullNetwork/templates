@@ -1,0 +1,31 @@
+name: Check live security
+description: Check the caller's live security headers, redirects, and TLS certificate
+
+inputs:
+  url:
+    description: URL to check
+    required: true
+  out_dir:
+    description: Directory for generated reports, relative to the caller workspace
+    required: true
+  canonical_url:
+    description: Canonical URL when checking an alias domain
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Check live security
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        CHECK_URL: ${{ inputs.url }}
+        OUT_DIR: ${{ inputs.out_dir }}
+        CANONICAL_URL: ${{ inputs.canonical_url }}
+      run: |
+        args=("$CHECK_URL" "$OUT_DIR")
+        if [[ -n "$CANONICAL_URL" ]]; then
+          args+=("$CANONICAL_URL")
+        fi
+        bash "$GITHUB_ACTION_PATH/check-live-security.sh" "${args[@]}"

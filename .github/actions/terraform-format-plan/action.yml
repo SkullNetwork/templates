@@ -1,0 +1,23 @@
+name: Format Terraform plan
+description: Format Terraform plan output as a review-friendly diff
+
+inputs:
+  source-file:
+    description: Terraform plan text file
+    required: false
+    default: plan.txt
+  output-file:
+    description: Destination diff file
+    required: false
+    default: plan-diff.txt
+
+runs:
+  using: composite
+  steps:
+    - name: Format plan output
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        SOURCE_FILE: ${{ inputs.source-file }}
+        OUTPUT_FILE: ${{ inputs.output-file }}
+      run: node "$GITHUB_ACTION_PATH/format-plan.mjs"

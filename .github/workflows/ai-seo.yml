@@ -1,0 +1,156 @@
+name: AI SEO from issue
+
+on:
+  workflow_call:
+    secrets:
+      GITHUB_TOKEN:
+        required: true
+
+concurrency:
+  group: ai-seo-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  models: read
+
+jobs:
+  ai-seo:
+    name: Generar PR SEO
+    runs-on: ubuntu-latest
+    if: |
+      (github.event.action == 'labeled' && github.event.label.name == 'ai-seo') ||
+      (github.event.action == 'opened' && contains(join(github.event.issue.labels.*.name, ','), 'ai-seo'))
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Generar cambios con GitHub Models
+        id: generate
+        uses: SkullNetwork/templates/.github/actions/ai-seo@main
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          issue-title: ${{ github.event.issue.title }}
+          issue-body: ${{ github.event.issue.body }}
+          issue-number: ${{ github.event.issue.number }}
+
+      - name: Leer resultado
+        id: result
+        if: always() && hashFiles('.github/ai-seo-result.json') != ''
+        run: |
+          NO_CHANGES=$(node -e "const r=require('./.github/ai-seo-result.json'); console.log(r.no_changes ? 'true' : 'false')")
+          SUMMARY=$(node -e "const r=require('./.github/ai-seo-result.json'); console.log((r.summary||'').replace(/\n/g,' '))")
+          NOTES=$(node -e "const r=require('./.github/ai-seo-result.json'); console.log((r.notes||'').replace(/\n/g,' '))")
+          COMMIT_MSG=$(node -e "const r=require('./.github/ai-seo-result.json'); console.log(r.commit_message||'fix: actualizar SEO')")
+          CHANGED=$(node -e "const r=require('./.github/ai-seo-result.json'); console.log((r.changed_files||[]).join(', '))")
+          ERROR=$(node -e "const r=require('./.github/ai-seo-result.json'); console.log(r.error ? 'true' : 'false')")
+          {
+            echo "no_changes=$NO_CHANGES"
+            echo "error=$ERROR"
+            echo "summary<<EOF"
+            echo "$SUMMARY"
+            echo "EOF"
+            echo "notes<<EOF"
+            echo "$NOTES"
+            echo "EOF"
+            echo "commit_message<<EOF"
+            echo "$COMMIT_MSG"
+            echo "EOF"
+            echo "changed<<EOF"
+            echo "$CHANGED"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Crear pull request (draft)
+        id: cpr
+        if: steps.result.outputs.no_changes == 'false' && steps.result.outputs.error != 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: ${{ steps.result.outputs.commit_message }}
+          branch: ai/seo-issue-${{ github.event.issue.number }}
+          delete-branch: true
+          title: 'SEO: ${{ github.event.issue.title }}'
+          draft: true
+          body: |
+            ## Resumen
+            ${{ steps.result.outputs.summary }}
+
+            ## Archivos tocados
+            ${{ steps.result.outputs.changed }}
+
+            ## Notas del modelo
+            ${{ steps.result.outputs.notes }}
+
+            ---
+            Generado automaticamente desde la issue #${{ github.event.issue.number }} con GitHub Models (`openai/gpt-4o-mini`).
+            Scope: `robots.txt`, `sitemap.xml`, `_headers`, `_redirects`.
+            Revisar antes de mergear.
+          add-paths: |
+            robots.txt
+            sitemap.xml
+            _headers
+            _redirects
+
+      - name: Comentar en la issue
+        if: always() && hashFiles('.github/ai-seo-result.json') != ''
+        uses: actions/github-script@v7
+        env:
+          NO_CHANGES: ${{ steps.result.outputs.no_changes }}
+          SUMMARY: ${{ steps.result.outputs.summary }}
+          NOTES: ${{ steps.result.outputs.notes }}
+          PR_URL: ${{ steps.cpr.outputs.pull-request-url }}
+          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
+          CHANGED: ${{ steps.result.outputs.changed }}
+          GEN_OUTCOME: ${{ steps.generate.outcome }}
+        with:
+          script: |
+            const noChanges = process.env.NO_CHANGES === 'true';
+            const summary = process.env.SUMMARY || '';
+            const notes = process.env.NOTES || '';
+            const prUrl = process.env.PR_URL || '';
+            const changed = process.env.CHANGED || '';
+            const genFailed = process.env.GEN_OUTCOME === 'failure';
+
+            let body;
+            if (prUrl) {
+              body = [
+                '**AI SEO:** he abierto un draft PR con la propuesta.',
+                '',
+                `- PR: ${prUrl}`,
+                changed ? `- Archivos: \`${changed}\`` : '',
+                summary ? `- Resumen: ${summary}` : '',
+                notes ? `- Notas: ${notes}` : '',
+                '',
+                '_Revisar el PR antes de mergear._',
+              ].filter(Boolean).join('\n');
+            } else if (noChanges && !genFailed) {
+              body = [
+                '**AI SEO:** no he generado cambios.',
+                '',
+                summary ? `Motivo: ${summary}` : 'El modelo no propuso modificaciones en el alcance SEO.',
+                notes ? `\nNotas: ${notes}` : '',
+              ].join('\n');
+            } else {
+              body = [
+                '**AI SEO:** no pude completar la propuesta.',
+                '',
+                summary || 'Revisa los logs del workflow.',
+                '',
+                `[Ver ejecucion](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
+              ].join('\n');
+            }
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });

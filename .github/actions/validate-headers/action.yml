@@ -1,0 +1,10 @@
+name: Validate security headers
+description: Validate required security headers in the caller repository's _headers file
+
+runs:
+  using: composite
+  steps:
+    - name: Validate _headers
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: bash "$GITHUB_ACTION_PATH/validate-headers.sh"

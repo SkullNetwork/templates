@@ -1,0 +1,186 @@
+name: Security audit
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  validate-headers:
+    name: Validar _headers en repo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Comprobar cabeceras declaradas
+        uses: SkullNetwork/templates/.github/actions/validate-headers@main
+
+  scan:
+    name: Escanear ${{ matrix.host }}
+    needs: validate-headers
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - url: https://airsoft-extremadura.com
+            host: airsoft-extremadura.com
+            role: alias
+            canonical: https://airsoftextremadura.com
+          - url: https://airsoftextremadura.com
+            host: airsoftextremadura.com
+            role: canonical
+            canonical: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar cabeceras y TLS en producción
+        uses: SkullNetwork/templates/.github/actions/check-live-security@main
+        with:
+          url: ${{ matrix.url }}
+          out_dir: reports/${{ matrix.host }}
+          canonical_url: ${{ matrix.canonical }}
+
+      - name: Mozilla Observatory (MDN)
+        id: observatory
+        continue-on-error: true
+        uses: etchteam/mdn-observatory-scan-action@v1.3.0
+        with:
+          host: ${{ matrix.host }}
+          passingScore: 90
+
+      - name: Guardar informe Observatory
+        if: steps.observatory.outputs.observatory-report != ''
+        run: |
+          mkdir -p "reports/${{ matrix.host }}"
+          echo "${{ steps.observatory.outputs.observatory-report }}" > "reports/${{ matrix.host }}/observatory.md"
+
+      - name: testssl.sh (modo rápido)
+        continue-on-error: true
+        run: |
+          mkdir -p "reports/${{ matrix.host }}"
+          docker run --rm \
+            -v "${{ github.workspace }}/reports/${{ matrix.host }}:/output" \
+            drwetter/testssl.sh \
+            --fast \
+            --jsonfile-pretty "/output/testssl.json" \
+            "${{ matrix.host }}"
+
+      - name: Añadir resumen del job
+        if: always()
+        run: |
+          {
+            echo "## ${{ matrix.host }}"
+            echo ""
+            if [[ -f "reports/${{ matrix.host }}/live-check.md" ]]; then
+              cat "reports/${{ matrix.host }}/live-check.md"
+            fi
+            echo ""
+            if [[ -f "reports/${{ matrix.host }}/observatory.md" ]]; then
+              echo "## Mozilla Observatory"
+              echo ""
+              cat "reports/${{ matrix.host }}/observatory.md"
+            else
+              echo "_Mozilla Observatory: sin resultado (revisar logs del job)._"
+            fi
+            echo ""
+            if [[ -f "reports/${{ matrix.host }}/testssl.json" ]]; then
+              echo "## testssl.sh"
+              echo ""
+              echo "Informe JSON adjunto en artifacts (\`testssl.json\`)."
+            else
+              echo "_testssl.sh: sin resultado (revisar logs del job)._"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir informes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-${{ matrix.host }}
+          path: reports/${{ matrix.host }}/
+          if-no-files-found: warn
+
+  report:
+    name: Informe consolidado
+    needs: [validate-headers, scan]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar informes
+        uses: actions/download-artifact@v4
+        with:
+          path: reports
+          pattern: security-*
+
+      - name: Resumen mensual
+        run: |
+          {
+            echo "# Informe de seguridad mensual"
+            echo ""
+            echo "Fecha: $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo ""
+            echo "Dominios auditados:"
+            echo "- \`airsoft-extremadura.com\` — alias (redirección → canónico)"
+            echo "- \`airsoftextremadura.com\` — canónico (auditoría completa)"
+            echo ""
+            for host in airsoft-extremadura.com airsoftextremadura.com; do
+              ARTIFACT_DIR="reports/security-${host}"
+              echo "---"
+              echo ""
+              echo "## ${host}"
+              echo ""
+              if [[ -f "${ARTIFACT_DIR}/live-check.md" ]]; then
+                cat "${ARTIFACT_DIR}/live-check.md"
+              else
+                echo "_Sin informe en vivo para ${host}._"
+              fi
+              echo ""
+              if [[ -f "${ARTIFACT_DIR}/observatory.md" ]]; then
+                echo "### Mozilla Observatory"
+                echo ""
+                cat "${ARTIFACT_DIR}/observatory.md"
+              fi
+              if [[ -f "${ARTIFACT_DIR}/testssl.json" ]]; then
+                echo ""
+                echo "### testssl.sh"
+                echo ""
+                echo "JSON disponible en artifacts (\`security-${host}/testssl.json\`)."
+              fi
+              echo ""
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Abrir issue si el workflow falló
+        if: ${{ always() && (needs.validate-headers.result == 'failure' || needs.scan.result == 'failure') }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const results = {
+              'validate-headers': '${{ needs.validate-headers.result }}',
+              scan: '${{ needs.scan.result }}',
+            };
+
+            const title = `Security audit — ${new Date().toISOString().slice(0, 10)}`;
+            const body = [
+              'El workflow de auditoría de seguridad ha fallado.',
+              '',
+              '**Jobs con error:**',
+              Object.entries(results)
+                .filter(([, r]) => r === 'failure')
+                .map(([job, r]) => `- \`${job}\`: ${r}`)
+                .join('\n') || '- (revisar logs del run)',
+              '',
+              `[Ver ejecución del workflow](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
+              '',
+              'Revisa el Step Summary y los artifacts para el detalle por dominio.',
+            ].join('\n');
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body,
+              labels: ['security'],
+            });
