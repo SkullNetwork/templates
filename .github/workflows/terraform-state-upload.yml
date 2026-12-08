@@ -25,7 +25,7 @@ on:
         required: false
         type: string
     secrets:
-      GITHUB_TOKEN:
+      CALLER_GITHUB_TOKEN:
         required: true
       TF_STATE_ENCRYPTION_KEY:
         required: true
@@ -96,4 +96,4 @@ jobs:
           encryption_key: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
           operation: upload
           location: artifact
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+          github_token: ${{ secrets.CALLER_GITHUB_TOKEN }}

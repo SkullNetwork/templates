@@ -3,7 +3,7 @@ name: AI SEO from issue
 on:
   workflow_call:
     secrets:
-      GITHUB_TOKEN:
+      CALLER_GITHUB_TOKEN:
         required: true
 
 concurrency:
@@ -36,7 +36,7 @@ jobs:
         id: generate
         uses: SkullNetwork/templates/.github/actions/ai-seo@main
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.CALLER_GITHUB_TOKEN }}
           issue-title: ${{ github.event.issue.title }}
           issue-body: ${{ github.event.issue.body }}
           issue-number: ${{ github.event.issue.number }}
@@ -73,7 +73,7 @@ jobs:
         if: steps.result.outputs.no_changes == 'false' && steps.result.outputs.error != 'true'
         uses: peter-evans/create-pull-request@v7
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.CALLER_GITHUB_TOKEN }}
           commit-message: ${{ steps.result.outputs.commit_message }}
           branch: ai/seo-issue-${{ github.event.issue.number }}
           delete-branch: true

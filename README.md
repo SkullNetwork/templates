@@ -13,14 +13,15 @@ jobs:
   validate:
     uses: SkullNetwork/templates/.github/workflows/terraform-validate.yml@main
     secrets:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CALLER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TF_STATE_ENCRYPTION_KEY: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 ```
 
 Because callers and this repository are in different organizations, pass secrets
 explicitly; `secrets: inherit` is limited to the same organization or enterprise.
-Keep credentials in the consumer repositories, not here.
+Keep credentials in the consumer repositories, not here. The `GITHUB_TOKEN`
+is passed under the non-reserved `CALLER_GITHUB_TOKEN` secret name.
 
 The shared workflows call composite actions from this repository at `@main`.
 These floating references pick up central changes on the next run. Protect the
