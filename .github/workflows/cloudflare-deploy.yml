@@ -1,0 +1,65 @@
+name: Cloudflare Deploy
+
+on:
+  workflow_call:
+    inputs:
+      worker_config:
+        description: Wrangler configuration file for a Worker deployment; empty to skip.
+        required: false
+        type: string
+        default: ""
+      pages_project:
+        description: Cloudflare Pages project name; empty to skip.
+        required: false
+        type: string
+        default: ""
+      pages_directory:
+        description: Directory to publish for a Pages deployment.
+        required: false
+        type: string
+        default: "."
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy Cloudflare resources
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Validate deployment targets
+        if: inputs.worker_config == '' && inputs.pages_project == ''
+        run: |
+          echo "::error::Set worker_config, pages_project, or both."
+          exit 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 20
+
+      - name: Install Wrangler
+        run: npm install --no-save wrangler@^4.24.0
+
+      - name: Deploy Worker
+        if: inputs.worker_config != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_CONFIG: ${{ inputs.worker_config }}
+        run: npx wrangler deploy --config "$WORKER_CONFIG"
+
+      - name: Deploy Pages
+        if: inputs.pages_project != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PAGES_DIRECTORY: ${{ inputs.pages_directory }}
+          PAGES_PROJECT: ${{ inputs.pages_project }}
+        run: npx wrangler pages deploy "$PAGES_DIRECTORY" --project-name="$PAGES_PROJECT" --commit-dirty=true

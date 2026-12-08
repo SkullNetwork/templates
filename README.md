@@ -1,7 +1,7 @@
 # GitHub Actions templates
 
-This public repository is the source of truth for the reusable workflows and
-composite actions used by the Airsoft Extremadura repositories.
+This public repository is the source of truth for reusable workflows and
+composite actions used across SkullNetwork and Airsoft Extremadura repositories.
 
 ## Calling a reusable workflow
 
@@ -35,12 +35,24 @@ manual run of the Release workflow in `SkullNetwork/templates` promotes `stable`
 ## Workflows
 
 - `release.yml`
+- `cloudflare-deploy.yml` — deploys Workers and/or Pages with Wrangler
+- `front-validate.yml` — runs ESLint and Gitleaks, with optional TypeScript
+  checks, on pull requests
 - `gitleaks.yml` — scans each push to `main` and each pull request
 - `security-audit.yml`
 - `ai-seo.yml`
 - `terraform.yml`
 - `terraform-validate.yml`
 - `terraform-state-upload.yml`
+
+`cloudflare-deploy.yml` is called with `worker_config` for a Worker, `pages_project`
+for Pages, or both. It uses the caller repository's `CLOUDFLARE_API_TOKEN` secret
+and optional `CLOUDFLARE_ACCOUNT_ID` variable.
+
+`front-validate.yml` expects an npm lockfile and a `lint` script. ESLint,
+Gitleaks, and the optional TypeScript check run in parallel. Set its `typecheck`
+input to `true` to also run `npm run typecheck`. On pull requests it updates a
+single comment with the check results.
 
 ## Shared composite actions
 
