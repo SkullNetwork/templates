@@ -58,8 +58,9 @@ manual run of the Release workflow in `SkullNetwork/templates` promotes `stable`
 each `url`, `host`, and optional `canonical_url`. The caller defines its own
 domains; each full HTTPS URL is passed to Mozilla Observatory and TLS checks use
 the pinned `drwetter/testssl.sh:3.2` image. Per-target and consolidated summaries
-include each scanner's status, available reports, and the complete testssl JSON;
-failed scans mark the job as failed after the reports are uploaded.
+include each scanner's status and reports; testssl's full JSON or text output is
+included when available. Failed scans mark the job as failed after reports are
+uploaded.
 
 `cloudflare-deploy.yml` is called with `worker_config` for a Worker, `pages_project`
 for Pages, or both. It uses the caller repository's `CLOUDFLARE_API_TOKEN` secret

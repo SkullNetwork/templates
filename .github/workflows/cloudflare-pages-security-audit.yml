@@ -64,12 +64,18 @@ jobs:
         run: |
           mkdir -p "reports/${TARGET_HOST}"
           chmod 1777 "reports/${TARGET_HOST}"
+          set +e
           docker run --rm \
             -v "${{ github.workspace }}/reports/${TARGET_HOST}:/output" \
             drwetter/testssl.sh:3.2 \
+            --color 0 \
             --fast \
             --jsonfile-pretty "/output/testssl.json" \
-            "${TARGET_HOST}"
+            "${TARGET_HOST}" 2>&1 | tee "reports/${TARGET_HOST}/testssl.log"
+          testssl_status=${PIPESTATUS[0]}
+          set -e
+          echo "exit_code=${testssl_status}" >> "$GITHUB_OUTPUT"
+          exit "$testssl_status"
 
       - name: Añadir resumen del job
         if: always()
@@ -77,6 +83,7 @@ jobs:
           LIVE_CHECK_STATUS: ${{ steps.live_check.outcome }}
           OBSERVATORY_STATUS: ${{ steps.observatory.outcome }}
           TESTSSL_STATUS: ${{ steps.testssl.outcome }}
+          TESTSSL_EXIT_CODE: ${{ steps.testssl.outputs.exit_code }}
         run: |
           mkdir -p "reports/${TARGET_HOST}"
           format_status() {
@@ -101,7 +108,11 @@ jobs:
             echo ""
             printf -- "- Comprobación en vivo: %s\n" "$(format_report_status "$LIVE_CHECK_STATUS" "reports/${TARGET_HOST}/live-check.md")"
             printf -- "- Mozilla Observatory: %s\n" "$(format_report_status "$OBSERVATORY_STATUS" "reports/${TARGET_HOST}/observatory.md")"
-            printf -- "- testssl.sh: %s\n" "$(format_report_status "$TESTSSL_STATUS" "reports/${TARGET_HOST}/testssl.json")"
+            if [[ -s "reports/${TARGET_HOST}/testssl.json" || -s "reports/${TARGET_HOST}/testssl.log" ]]; then
+              printf -- "- testssl.sh: %s (código %s)\n" "$(format_status "$TESTSSL_STATUS")" "${TESTSSL_EXIT_CODE:-desconocido}"
+            else
+              printf -- "- testssl.sh: %s\n" "$(format_report_status "$TESTSSL_STATUS" "reports/${TARGET_HOST}/testssl.json")"
+            fi
             echo ""
             if [[ -f "reports/${TARGET_HOST}/live-check.md" ]]; then
               echo "### Comprobación en vivo"
@@ -125,8 +136,14 @@ jobs:
               echo '```json'
               cat "reports/${TARGET_HOST}/testssl.json"
               echo '```'
+            elif [[ -f "reports/${TARGET_HOST}/testssl.log" ]]; then
+              echo "### testssl.sh (salida completa)"
+              echo ""
+              echo '```text'
+              cat "reports/${TARGET_HOST}/testssl.log"
+              echo '```'
             else
-              echo "_testssl.sh no generó un informe JSON._"
+              echo "_testssl.sh no generó ningún informe._"
             fi
           } | tee "reports/${TARGET_HOST}/scan-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
@@ -144,6 +161,7 @@ jobs:
           LIVE_CHECK_STATUS: ${{ steps.live_check.outcome }}
           OBSERVATORY_STATUS: ${{ steps.observatory.outcome }}
           TESTSSL_STATUS: ${{ steps.testssl.outcome }}
+          TESTSSL_EXIT_CODE: ${{ steps.testssl.outputs.exit_code }}
         run: |
           failed=0
           if [[ "$LIVE_CHECK_STATUS" == "failure" || \
@@ -157,8 +175,10 @@ jobs:
             failed=1
           fi
           if [[ "$TESTSSL_STATUS" == "failure" || \
-                ( "$TESTSSL_STATUS" == "success" && ! -s "reports/${TARGET_HOST}/testssl.json" ) ]]; then
-            echo "::error::testssl.sh falló o no generó informe JSON."
+                ( "$TESTSSL_STATUS" == "success" && \
+                  ! -s "reports/${TARGET_HOST}/testssl.json" && \
+                  ! -s "reports/${TARGET_HOST}/testssl.log" ) ]]; then
+            echo "::error::testssl.sh falló (código ${TESTSSL_EXIT_CODE:-desconocido}) o no generó un informe."
             failed=1
           fi
           if [[ "$failed" == "1" ]]; then
@@ -215,7 +235,7 @@ jobs:
 
       - name: Abrir issue si el workflow falló
         if: ${{ always() && (needs.validate-headers.result == 'failure' || needs.scan.result == 'failure') }}
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const results = {
