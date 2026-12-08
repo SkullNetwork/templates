@@ -1,3 +1,9 @@
+## [1.4.0](https://github.com/SkullNetwork/templates/compare/v1.3.0...v1.4.0) (2026-12-08)
+
+### feat
+
+* add Cloudflare deploy and ESLint validation workflows; enhance README with new workflow details ([](https://github.com/SkullNetwork/templates/commit/cc3096049b61f1206890d46f5908d06d03e127de))
+
 ## [1.3.0](https://github.com/SkullNetwork/templates/compare/v1.2.0...v1.3.0) (2026-12-08)
 
 ### feat
