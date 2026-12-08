@@ -35,6 +35,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Comprobar cabeceras y TLS en producción
+        id: live_check
         uses: SkullNetwork/templates/.github/actions/check-live-security@stable
         with:
           url: ${{ matrix.url }}
@@ -50,19 +51,20 @@ jobs:
           passingScore: 90
 
       - name: Guardar informe Observatory
-        if: steps.observatory.outputs.observatory-report != ''
+        if: steps.observatory.outputs.report != ''
         env:
-          OBSERVATORY_REPORT: ${{ steps.observatory.outputs.observatory-report }}
+          OBSERVATORY_REPORT: ${{ steps.observatory.outputs.report }}
         run: |
           mkdir -p "reports/${TARGET_HOST}"
           printf '%s\n' "$OBSERVATORY_REPORT" > "reports/${TARGET_HOST}/observatory.md"
 
       - name: testssl.sh (modo rápido)
+        id: testssl
         continue-on-error: true
         run: |
           mkdir -p "reports/${TARGET_HOST}"
+          chmod 1777 "reports/${TARGET_HOST}"
           docker run --rm \
-            --user "$(id -u):$(id -g)" \
             -v "${{ github.workspace }}/reports/${TARGET_HOST}:/output" \
             drwetter/testssl.sh:3.2 \
             --fast \
@@ -71,30 +73,62 @@ jobs:
 
       - name: Añadir resumen del job
         if: always()
+        env:
+          LIVE_CHECK_STATUS: ${{ steps.live_check.outcome }}
+          OBSERVATORY_STATUS: ${{ steps.observatory.outcome }}
+          TESTSSL_STATUS: ${{ steps.testssl.outcome }}
         run: |
+          mkdir -p "reports/${TARGET_HOST}"
+          format_status() {
+            case "$1" in
+              success) printf '✅ Correcto' ;;
+              failure) printf '❌ Falló' ;;
+              skipped) printf '⏭️ Omitido' ;;
+              *) printf '⚠️ %s' "${1:-desconocido}" ;;
+            esac
+          }
+          format_report_status() {
+            if [[ "$1" == "success" && ! -s "$2" ]]; then
+              printf '❌ Sin informe'
+            else
+              format_status "$1"
+            fi
+          }
           {
             echo "## ${TARGET_HOST}"
             echo ""
+            echo "### Estado de los escaneos"
+            echo ""
+            printf -- "- Comprobación en vivo: %s\n" "$(format_report_status "$LIVE_CHECK_STATUS" "reports/${TARGET_HOST}/live-check.md")"
+            printf -- "- Mozilla Observatory: %s\n" "$(format_report_status "$OBSERVATORY_STATUS" "reports/${TARGET_HOST}/observatory.md")"
+            printf -- "- testssl.sh: %s\n" "$(format_report_status "$TESTSSL_STATUS" "reports/${TARGET_HOST}/testssl.json")"
+            echo ""
             if [[ -f "reports/${TARGET_HOST}/live-check.md" ]]; then
+              echo "### Comprobación en vivo"
+              echo ""
               cat "reports/${TARGET_HOST}/live-check.md"
+            else
+              echo "_Sin informe de comprobación en vivo._"
             fi
             echo ""
             if [[ -f "reports/${TARGET_HOST}/observatory.md" ]]; then
-              echo "## Mozilla Observatory"
+              echo "### Mozilla Observatory"
               echo ""
               cat "reports/${TARGET_HOST}/observatory.md"
             else
-              echo "_Mozilla Observatory: sin resultado (revisar logs del job)._"
+              echo "_Mozilla Observatory no generó un informe._"
             fi
             echo ""
             if [[ -f "reports/${TARGET_HOST}/testssl.json" ]]; then
-              echo "## testssl.sh"
+              echo "### testssl.sh"
               echo ""
-              echo "Informe JSON adjunto en artifacts (\`testssl.json\`)."
+              echo '```json'
+              cat "reports/${TARGET_HOST}/testssl.json"
+              echo '```'
             else
-              echo "_testssl.sh: sin resultado (revisar logs del job)._"
+              echo "_testssl.sh no generó un informe JSON._"
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee "reports/${TARGET_HOST}/scan-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Subir informes
         if: always()
@@ -103,6 +137,34 @@ jobs:
           name: security-${{ matrix.host }}
           path: reports/${{ matrix.host }}/
           if-no-files-found: warn
+
+      - name: Fallar si algún escaneo falló
+        if: always()
+        env:
+          LIVE_CHECK_STATUS: ${{ steps.live_check.outcome }}
+          OBSERVATORY_STATUS: ${{ steps.observatory.outcome }}
+          TESTSSL_STATUS: ${{ steps.testssl.outcome }}
+        run: |
+          failed=0
+          if [[ "$LIVE_CHECK_STATUS" == "failure" || \
+                ( "$LIVE_CHECK_STATUS" == "success" && ! -s "reports/${TARGET_HOST}/live-check.md" ) ]]; then
+            echo "::error::La comprobación en vivo falló o no generó informe."
+            failed=1
+          fi
+          if [[ "$OBSERVATORY_STATUS" == "failure" || \
+                ( "$OBSERVATORY_STATUS" == "success" && ! -s "reports/${TARGET_HOST}/observatory.md" ) ]]; then
+            echo "::error::Mozilla Observatory falló o no generó informe."
+            failed=1
+          fi
+          if [[ "$TESTSSL_STATUS" == "failure" || \
+                ( "$TESTSSL_STATUS" == "success" && ! -s "reports/${TARGET_HOST}/testssl.json" ) ]]; then
+            echo "::error::testssl.sh falló o no generó informe JSON."
+            failed=1
+          fi
+          if [[ "$failed" == "1" ]]; then
+            echo "::error::Uno o más escaneos fallaron; consulta el summary y los artifacts."
+            exit 1
+          fi
 
   report:
     name: Informe consolidado
@@ -117,13 +179,21 @@ jobs:
           pattern: security-*
 
       - name: Resumen mensual
+        if: always()
         env:
           TARGETS: ${{ inputs.targets }}
+          HEADERS_STATUS: ${{ needs.validate-headers.result }}
+          SCAN_STATUS: ${{ needs.scan.result }}
         run: |
           {
             echo "# Informe de seguridad mensual"
             echo ""
             echo "Fecha: $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo ""
+            echo "## Resultado general"
+            echo ""
+            echo "- Validación de \`_headers\`: ${HEADERS_STATUS}"
+            echo "- Escaneos: ${SCAN_STATUS}"
             echo ""
             echo "Dominios auditados:"
             jq -r '.[] | "- `\(.host)` — `\(.url)`"' <<< "$TARGETS"
@@ -134,22 +204,10 @@ jobs:
               echo ""
               echo "## ${host}"
               echo ""
-              if [[ -f "${ARTIFACT_DIR}/live-check.md" ]]; then
-                cat "${ARTIFACT_DIR}/live-check.md"
+              if [[ -f "${ARTIFACT_DIR}/scan-summary.md" ]]; then
+                cat "${ARTIFACT_DIR}/scan-summary.md"
               else
-                echo "_Sin informe en vivo para ${host}._"
-              fi
-              echo ""
-              if [[ -f "${ARTIFACT_DIR}/observatory.md" ]]; then
-                echo "### Mozilla Observatory"
-                echo ""
-                cat "${ARTIFACT_DIR}/observatory.md"
-              fi
-              if [[ -f "${ARTIFACT_DIR}/testssl.json" ]]; then
-                echo ""
-                echo "### testssl.sh"
-                echo ""
-                echo "JSON disponible en artifacts (\`security-${host}/testssl.json\`)."
+                echo "_No se pudo generar el resumen de escaneos para ${host}._"
               fi
               echo ""
             done < <(jq -r '.[].host' <<< "$TARGETS")
