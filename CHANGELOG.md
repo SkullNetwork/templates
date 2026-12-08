@@ -1,3 +1,9 @@
+## [1.1.0](https://github.com/SkullNetwork/templates/compare/v1.0.0...v1.1.0) (2026-12-08)
+
+### feat
+
+* add Gitleaks action and workflows for secret scanning; update references to stable versions in workflows and README ([](https://github.com/SkullNetwork/templates/commit/3c7dff39bce3925e02f06e5db168a89ec8fe8cd4))
+
 ## 1.0.0 (2026-12-08)
 
 ### feat
