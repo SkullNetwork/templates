@@ -62,6 +62,7 @@ jobs:
         run: |
           mkdir -p "reports/${TARGET_HOST}"
           docker run --rm \
+            --user "$(id -u):$(id -g)" \
             -v "${{ github.workspace }}/reports/${TARGET_HOST}:/output" \
             drwetter/testssl.sh:3.2 \
             --fast \
