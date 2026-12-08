@@ -1,3 +1,9 @@
+## [1.2.0](https://github.com/SkullNetwork/templates/compare/v1.1.0...v1.2.0) (2026-12-08)
+
+### feat
+
+* enhance Terraform validation workflow with TFLint and Gitleaks integration; improve error handling and reporting ([](https://github.com/SkullNetwork/templates/commit/b2417adaf46316b8df1c728474b0664f378fdeb2))
+
 ## [1.1.0](https://github.com/SkullNetwork/templates/compare/v1.0.0...v1.1.0) (2026-12-08)
 
 ### feat
