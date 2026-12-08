@@ -57,10 +57,11 @@ manual run of the Release workflow in `SkullNetwork/templates` promotes `stable`
 `cloudflare-pages-security-audit.yml` expects a `targets` JSON array containing
 each `url`, `host`, and optional `canonical_url`. The caller defines its own
 domains; each full HTTPS URL is passed to Mozilla Observatory and TLS checks use
-the pinned `drwetter/testssl.sh:3.2` image. Per-target and consolidated summaries
-include each scanner's status and reports; testssl's full JSON or text output is
-included when available. Failed scans mark the job as failed after reports are
-uploaded.
+the pinned `drwetter/testssl.sh:3.2` image. The consolidated workflow summary
+includes each scanner's status and results.
+testssl findings are rendered as readable tables; the full JSON and log remain
+available in the uploaded artifacts. Failed scans mark the job as failed after
+reports are uploaded.
 
 `cloudflare-deploy.yml` is called with `worker_config` for a Worker, `pages_project`
 for Pages, or both. It uses the caller repository's `CLOUDFLARE_API_TOKEN` secret

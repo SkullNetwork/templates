@@ -102,50 +102,126 @@ jobs:
             fi
           }
           {
-            echo "## ${TARGET_HOST}"
-            echo ""
-            echo "### Estado de los escaneos"
-            echo ""
-            printf -- "- Comprobación en vivo: %s\n" "$(format_report_status "$LIVE_CHECK_STATUS" "reports/${TARGET_HOST}/live-check.md")"
-            printf -- "- Mozilla Observatory: %s\n" "$(format_report_status "$OBSERVATORY_STATUS" "reports/${TARGET_HOST}/observatory.md")"
+            echo "| Escaneo | Estado |"
+            echo "| --- | --- |"
+            printf "| Comprobación en vivo | %s |\n" "$(format_report_status "$LIVE_CHECK_STATUS" "reports/${TARGET_HOST}/live-check.md")"
+            printf "| Mozilla Observatory | %s |\n" "$(format_report_status "$OBSERVATORY_STATUS" "reports/${TARGET_HOST}/observatory.md")"
             if [[ -s "reports/${TARGET_HOST}/testssl.json" || -s "reports/${TARGET_HOST}/testssl.log" ]]; then
-              printf -- "- testssl.sh: %s (código %s)\n" "$(format_status "$TESTSSL_STATUS")" "${TESTSSL_EXIT_CODE:-desconocido}"
+              printf "| testssl.sh | %s (código %s) |\n" "$(format_status "$TESTSSL_STATUS")" "${TESTSSL_EXIT_CODE:-desconocido}"
             else
-              printf -- "- testssl.sh: %s\n" "$(format_report_status "$TESTSSL_STATUS" "reports/${TARGET_HOST}/testssl.json")"
+              printf "| testssl.sh | %s |\n" "$(format_report_status "$TESTSSL_STATUS" "reports/${TARGET_HOST}/testssl.json")"
             fi
             echo ""
             if [[ -f "reports/${TARGET_HOST}/live-check.md" ]]; then
-              echo "### Comprobación en vivo"
+              echo "<details>"
+              echo "<summary>Detalle de comprobación en vivo</summary>"
               echo ""
               cat "reports/${TARGET_HOST}/live-check.md"
+              echo ""
+              echo "</details>"
             else
               echo "_Sin informe de comprobación en vivo._"
             fi
             echo ""
             if [[ -f "reports/${TARGET_HOST}/observatory.md" ]]; then
-              echo "### Mozilla Observatory"
+              echo "<details>"
+              echo "<summary>Informe de Mozilla Observatory</summary>"
               echo ""
               cat "reports/${TARGET_HOST}/observatory.md"
+              echo ""
+              echo "</details>"
             else
               echo "_Mozilla Observatory no generó un informe._"
             fi
             echo ""
-            if [[ -f "reports/${TARGET_HOST}/testssl.json" ]]; then
+            if [[ -s "reports/${TARGET_HOST}/testssl.json" ]]; then
               echo "### testssl.sh"
               echo ""
-              echo '```json'
-              cat "reports/${TARGET_HOST}/testssl.json"
-              echo '```'
-            elif [[ -f "reports/${TARGET_HOST}/testssl.log" ]]; then
-              echo "### testssl.sh (salida completa)"
+              echo "| IP | Grado | Puntuación |"
+              echo "| --- | --- | ---: |"
+              endpoints=$(jq -r '
+                .scanResult[]?
+                | select(has("targetHost"))
+                | [
+                    (.ip // "-"),
+                    (([.rating[]? | select(.id == "overall_grade") | .finding] | first) // "-"),
+                    (([.rating[]? | select(.id == "final_score") | .finding] | first) // "-")
+                  ]
+                | @tsv
+              ' "reports/${TARGET_HOST}/testssl.json")
+              if [[ -n "$endpoints" ]]; then
+                printf '%s\n' "$endpoints" | while IFS=$'\t' read -r ip grade score; do
+                  printf '| %s | %s | %s |\n' "$ip" "$grade" "$score"
+                done
+              else
+                echo "| Sin resultados de endpoint | - | - |"
+              fi
+              findings=$(jq -r '
+                def cell: tostring | gsub("[\r\n|]"; " ");
+                def findings:
+                  .scanResult[]?
+                  | if has("targetHost") then
+                      . as $endpoint
+                      | to_entries[]
+                      | select(.value | type == "array")
+                      | .key as $section
+                      | .value[]?
+                      | select(.severity != null and .severity != "OK" and .severity != "INFO")
+                      | {
+                          ip: $endpoint.ip,
+                          section: $section,
+                          id: (.id // "-"),
+                          severity: .severity,
+                          finding: (.finding // "-")
+                        }
+                    else
+                      select(.severity != null and .severity != "OK" and .severity != "INFO")
+                      | {
+                          ip: "-",
+                          section: "Scan",
+                          id: (.id // "-"),
+                          severity: .severity,
+                          finding: (.finding // "-")
+                        }
+                    end;
+                [findings]
+                | group_by([.section, .id, .severity, .finding])[]
+                | . as $group
+                | "| \(($group[0].section | cell)) | \(($group[0].id | cell)) | \(($group[0].severity | cell)) | \(($group[0].finding | cell)) | \(([$group[].ip] | unique | join(", ") | cell)) |"
+              ' "reports/${TARGET_HOST}/testssl.json")
+              if [[ -n "$findings" ]]; then
+                echo ""
+                echo "<details>"
+                echo "<summary>Hallazgos distintos de OK/INFO</summary>"
+                echo ""
+                echo "| Sección | Comprobación | Severidad | Resultado | IPs |"
+                echo "| --- | --- | --- | --- | --- |"
+                printf '%s\n' "$findings"
+                echo ""
+                echo "</details>"
+              else
+                echo ""
+                echo "_Sin hallazgos distintos de OK/INFO._"
+              fi
+              echo ""
+              echo "_El JSON y el log completos están disponibles en el artifact del dominio._"
+            elif [[ -s "reports/${TARGET_HOST}/testssl.log" ]]; then
+              echo "### testssl.sh"
+              echo ""
+              echo "<details>"
+              echo "<summary>Últimas 40 líneas del log</summary>"
               echo ""
               echo '```text'
-              cat "reports/${TARGET_HOST}/testssl.log"
+              tail -n 40 "reports/${TARGET_HOST}/testssl.log"
               echo '```'
+              echo ""
+              echo "</details>"
+              echo ""
+              echo "_El log completo está disponible en el artifact del dominio._"
             else
               echo "_testssl.sh no generó ningún informe._"
             fi
-          } | tee "reports/${TARGET_HOST}/scan-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          } > "reports/${TARGET_HOST}/scan-summary.md"
 
       - name: Subir informes
         if: always()
@@ -214,9 +290,6 @@ jobs:
             echo ""
             echo "- Validación de \`_headers\`: ${HEADERS_STATUS}"
             echo "- Escaneos: ${SCAN_STATUS}"
-            echo ""
-            echo "Dominios auditados:"
-            jq -r '.[] | "- `\(.host)` — `\(.url)`"' <<< "$TARGETS"
             echo ""
             while IFS= read -r host; do
               ARTIFACT_DIR="reports/security-${host}"
