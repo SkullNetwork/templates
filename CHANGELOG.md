@@ -1,3 +1,9 @@
+## [1.6.3](https://github.com/SkullNetwork/templates/compare/v1.6.2...v1.6.3) (2026-12-08)
+
+### fix
+
+* enhance security audit workflow to fail on testssl findings with severity LOW or higher ([](https://github.com/SkullNetwork/templates/commit/a29c6b738c3050ecce283198acbc43614b8f810f))
+
 ## [1.6.2](https://github.com/SkullNetwork/templates/compare/v1.6.1...v1.6.2) (2026-12-08)
 
 ### fix
