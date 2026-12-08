@@ -5,6 +5,20 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      target:
+        description: Choose the latest published release, main, or a custom ref
+        required: true
+        type: choice
+        options:
+          - latest-release
+          - main
+          - custom-ref
+        default: latest-release
+      custom_ref:
+        description: Tag name or commit SHA, used only with custom-ref
+        required: false
+        type: string
   workflow_call:
     secrets:
       CALLER_GITHUB_TOKEN:
@@ -14,7 +28,11 @@ jobs:
   release:
     runs-on: ubuntu-latest
     name: Release
-    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip ci]')
+    if: >-
+      ${{
+        (github.event_name != 'workflow_dispatch' || github.repository != 'SkullNetwork/templates')
+        && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]'))
+      }}
     permissions:
       contents: write
       issues: write
@@ -37,3 +55,71 @@ jobs:
         run: npm run release
         env:
           GITHUB_TOKEN: ${{ secrets.CALLER_GITHUB_TOKEN || github.token }}
+
+  promote-stable:
+    name: Promote stable tag
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SkullNetwork/templates' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Resolve promotion target
+        id: target
+        uses: actions/github-script@v8
+        env:
+          PROMOTION_TARGET: ${{ inputs.target }}
+          CUSTOM_REF: ${{ inputs.custom_ref }}
+        with:
+          script: |
+            let targetRef;
+
+            switch (process.env.PROMOTION_TARGET) {
+              case 'latest-release': {
+                const { data: release } = await github.rest.repos.getLatestRelease({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                });
+                targetRef = release.tag_name;
+                break;
+              }
+              case 'main': {
+                const { data: branch } = await github.rest.repos.getBranch({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  branch: 'main',
+                });
+                targetRef = branch.commit.sha;
+                break;
+              }
+              case 'custom-ref':
+                targetRef = process.env.CUSTOM_REF?.trim();
+                if (!targetRef) {
+                  core.setFailed('Provide a tag name or commit SHA for custom-ref.');
+                  return;
+                }
+                break;
+              default:
+                core.setFailed(`Unsupported promotion target: ${process.env.PROMOTION_TARGET}`);
+                return;
+            }
+
+            core.setOutput('target-ref', targetRef);
+            core.info(`Selected promotion target: ${targetRef}`);
+
+      - name: Checkout promotion target
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.target.outputs.target-ref }}
+          fetch-depth: 0
+
+      - name: Move stable tag
+        env:
+          TARGET_REF: ${{ steps.target.outputs.target-ref }}
+        run: |
+          set -euo pipefail
+
+          target_sha="$(git rev-parse --verify 'HEAD^{commit}')"
+          git tag --force stable "$target_sha"
+          git push --force origin refs/tags/stable
+
+          echo "Moved stable to $target_sha (selected ref: $TARGET_REF)." >> "$GITHUB_STEP_SUMMARY"

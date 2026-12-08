@@ -94,7 +94,7 @@ jobs:
 
       - name: Prepare plan output
         if: always() && steps.plan.outputs.status != 'skipped'
-        uses: SkullNetwork/templates/.github/actions/terraform-format-plan@main
+        uses: SkullNetwork/templates/.github/actions/terraform-format-plan@stable
 
       - name: Plan job summary
         if: always() && steps.plan.outputs.status != 'skipped'
