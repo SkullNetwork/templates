@@ -1,3 +1,10 @@
+## [1.6.2](https://github.com/SkullNetwork/templates/compare/v1.6.1...v1.6.2) (2026-12-08)
+
+### fix
+
+* enhance Cloudflare Pages security audit report formatting and summary details ([](https://github.com/SkullNetwork/templates/commit/5c74374d8e5c225a6ca48450eb0e72c78e9be81f))
+* improve testssl.sh output handling and reporting in security audit workflow ([](https://github.com/SkullNetwork/templates/commit/17f75667658e7cf96191e0f1785d12f68d36f914))
+
 ## [1.6.1](https://github.com/SkullNetwork/templates/compare/v1.6.0...v1.6.1) (2026-12-08)
 
 ### fix
