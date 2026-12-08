@@ -1,6 +1,7 @@
 name: Gitleaks
 
 on:
+  workflow_call:
   push:
     branches:
       - main
@@ -24,7 +25,7 @@ jobs:
 
       - name: Run Gitleaks
         id: scan
-        uses: ./.github/actions/gitleaks
+        uses: SkullNetwork/templates/.github/actions/gitleaks@stable
         with:
           log-opts: >-
             ${{ github.event_name == 'pull_request'
