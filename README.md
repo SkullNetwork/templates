@@ -20,8 +20,17 @@ jobs:
 
 Because callers and this repository are in different organizations, pass secrets
 explicitly; `secrets: inherit` is limited to the same organization or enterprise.
-Keep credentials in the consumer repositories, not here. The `GITHUB_TOKEN`
-is passed under the non-reserved `CALLER_GITHUB_TOKEN` secret name.
+Keep caller credentials in the consumer repositories. The `GITHUB_TOKEN` is
+passed under the non-reserved `CALLER_GITHUB_TOKEN` secret name.
+
+The Release workflow uses a dedicated GitHub App token only when releasing this
+repository, so it can bypass the organization ruleset without granting that
+bypass to every workflow. Install the App only on `SkullNetwork/templates`,
+grant it `Contents`, `Issues`, and `Pull requests` write permissions, add it to
+the ruleset bypass list with **Always allow**, and configure the repository
+Actions variable `RELEASE_APP_CLIENT_ID` and secret
+`RELEASE_APP_PRIVATE_KEY`. Calls from consumer repositories continue to use
+their `CALLER_GITHUB_TOKEN`; they do not need the App private key.
 
 The callers reference the movable `stable` tag. After testing a release, run the
 Release workflow in this repository and promote the latest release, `main`, or a
