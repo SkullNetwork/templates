@@ -48,11 +48,16 @@ manual run of the Release workflow in `SkullNetwork/templates` promotes `stable`
 - `front-validate.yml` — runs ESLint and Gitleaks, with optional TypeScript
   checks, on pull requests
 - `gitleaks.yml` — scans each push to `main` and each pull request
-- `security-audit.yml`
+- `cloudflare-pages-security-audit.yml` — reusable Cloudflare Pages audit
 - `ai-seo.yml`
 - `terraform.yml`
 - `terraform-validate.yml`
 - `terraform-state-upload.yml`
+
+`cloudflare-pages-security-audit.yml` expects a `targets` JSON array containing
+each `url`, `host`, and optional `canonical_url`. The caller defines its own
+domains; each full HTTPS URL is passed to Mozilla Observatory and TLS checks use
+the pinned `drwetter/testssl.sh:3.2` image.
 
 `cloudflare-deploy.yml` is called with `worker_config` for a Worker, `pages_project`
 for Pages, or both. It uses the caller repository's `CLOUDFLARE_API_TOKEN` secret
