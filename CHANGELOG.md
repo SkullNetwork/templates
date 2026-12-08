@@ -1,3 +1,9 @@
+## [1.6.0](https://github.com/SkullNetwork/templates/compare/v1.5.0...v1.6.0) (2026-12-08)
+
+### feat
+
+* add reusable Cloudflare Pages security audit workflow and update README ([](https://github.com/SkullNetwork/templates/commit/404483df3b0b7c357cc5ab2b5925cd5637774f1f))
+
 ## [1.5.0](https://github.com/SkullNetwork/templates/compare/v1.4.0...v1.5.0) (2026-12-08)
 
 ### feat
