@@ -1,7 +1,7 @@
 # GitHub Actions templates
 
 This public repository is the source of truth for reusable workflows and
-composite actions used across SkullNetwork and Airsoft Extremadura repositories.
+composite actions used across any repository.
 
 ## Calling a reusable workflow
 
