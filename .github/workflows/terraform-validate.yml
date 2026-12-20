@@ -32,7 +32,26 @@ jobs:
         uses: hashicorp/setup-terraform@v4
 
       - name: Terraform Format Check
-        run: terraform fmt -check -recursive
+        id: fmt
+        run: |
+          set +o pipefail
+          terraform fmt -check -recursive 2>&1 | tee fmt.txt
+          exit "${PIPESTATUS[0]}"
+
+      - name: Format job summary
+        if: always()
+        run: |
+          {
+            echo "### Terraform Format"
+            if [ -s fmt.txt ]; then
+              echo "Archivos que requieren \`terraform fmt\`:"
+              echo '```'
+              cat fmt.txt
+              echo '```'
+            else
+              echo "Sin archivos pendientes de formatear."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   checkov:
     name: Checkov
@@ -42,10 +61,44 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Checkov scan
+        id: checkov
         uses: bridgecrewio/checkov-action@v12
         with:
           directory: .
           framework: terraform
+          output_format: cli,sarif
+          output_file_path: checkov.txt,results.sarif
+          download_external_modules: true
+
+      - name: Checkov job summary
+        if: always()
+        run: |
+          {
+            echo "### Checkov"
+            if [ -s checkov.txt ]; then
+              echo '```'
+              # Evita inflar el summary del workflow (límite ~1MB).
+              head -c 120000 checkov.txt
+              if [ "$(wc -c < checkov.txt)" -gt 120000 ]; then
+                echo ""
+                echo "... (salida truncada; ver logs del job Checkov o artefacto checkov-output)"
+              fi
+              echo '```'
+            else
+              echo "Salida CLI no disponible; revisa los logs del paso Checkov scan."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Checkov output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: checkov-output
+          path: |
+            checkov.txt
+            results.sarif
+          if-no-files-found: ignore
+          retention-days: 7
 
   tflint:
     name: TFLint
@@ -80,7 +133,7 @@ jobs:
 
           {
             echo "### TFLint"
-            if [ "$(grep -c . tflint.txt 2>/dev/null || echo 0)" -gt 0 ]; then
+            if [ -s tflint.txt ]; then
               echo '```'
               cat tflint.txt
               echo '```'
@@ -239,6 +292,13 @@ jobs:
         with:
           name: tflint-output
 
+      - name: Download Checkov output
+        if: always() && needs.checkov.result != 'skipped'
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: checkov-output
+
       - name: Comment PR
         uses: actions/github-script@v8
         env:
@@ -288,6 +348,7 @@ jobs:
               ? '_Omitido: las comprobaciones previas no pasaron._'
               : readFile(planPath, { maxLength: 48000, tailLength: 12000 });
             const tflintOutput = readFile('tflint.txt', { maxLength: 8000 });
+            const checkovOutput = readFile('checkov.txt', { maxLength: 8000 });
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const updatedAt = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
@@ -321,6 +382,15 @@ jobs:
               '',
               '```',
               tflintOutput,
+              '```',
+              '',
+              '</details>',
+              '',
+              '<details>',
+              '<summary>Checkov output</summary>',
+              '',
+              '```',
+              checkovOutput,
               '```',
               '',
               '</details>',
