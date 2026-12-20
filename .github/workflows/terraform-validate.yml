@@ -60,30 +60,46 @@ jobs:
 
       - name: Checkov scan
         id: checkov
-        uses: bridgecrewio/checkov-action@v12
-        with:
-          directory: .
-          framework: terraform
-          output_format: cli,sarif
-          output_file_path: checkov.txt,results.sarif
-          download_external_modules: true
+        shell: bash
+        run: |
+          set +o pipefail
+          scan_args=(-d . --framework terraform --download-external-modules true)
+          # bridgecrewio/checkov-action deja checkov.txt vacío si se pide cli+sarif a la vez.
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo" \
+            -w /repo \
+            ghcr.io/bridgecrewio/checkov:3.4.15 \
+            "${scan_args[@]}" --output cli 2>&1 | tee checkov.txt
+          CHK_EXIT=${PIPESTATUS[0]}
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo" \
+            -w /repo \
+            ghcr.io/bridgecrewio/checkov:3.4.15 \
+            "${scan_args[@]}" --output sarif --output-file-path results.sarif
+          exit "$CHK_EXIT"
 
       - name: Checkov job summary
         if: always()
         run: |
           {
             echo "### Checkov"
+            findings=0
+            if [ -f results.sarif ] && command -v jq >/dev/null 2>&1; then
+              findings="$(jq '[.runs[]? | .results[]?] | length' results.sarif 2>/dev/null || echo 0)"
+            fi
             if [ -s checkov.txt ]; then
+              echo "_Hallazgos en SARIF: ${findings}_"
               echo '```'
-              # Evita inflar el summary del workflow (límite ~1MB).
               head -c 120000 checkov.txt
               if [ "$(wc -c < checkov.txt)" -gt 120000 ]; then
                 echo ""
-                echo "... (salida truncada; ver logs del job Checkov o artefacto checkov-output)"
+                echo "... (salida truncada; ver artefacto checkov-output)"
               fi
               echo '```'
+            elif [ "$findings" = "0" ]; then
+              echo "Escaneo Terraform completado sin hallazgos fallidos."
             else
-              echo "Salida CLI no disponible; revisa los logs del paso Checkov scan."
+              echo "Checkov reportó ${findings} hallazgo(s). Revisa el artefacto **checkov-output** (results.sarif)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -163,6 +179,7 @@ jobs:
           fetch-depth: 0
 
       - name: Scan for secrets
+        id: gitleaks
         uses: SkullNetwork/templates/.github/actions/gitleaks@stable
         with:
           log-opts: >-
@@ -171,6 +188,47 @@ jobs:
                 || (github.event.before != '0000000000000000000000000000000000000000'
                     && format('{0}..{1}', github.event.before, github.sha))
                 || github.sha }}
+
+      - name: Gitleaks job summary
+        if: always()
+        run: |
+          {
+            echo "### Gitleaks"
+            range=""
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+            fi
+            if [ -n "$range" ]; then
+              echo "Rango escaneado: \`${range}\`"
+            fi
+            if [ -s gitleaks.txt ]; then
+              echo '```'
+              cat gitleaks.txt
+              echo '```'
+            elif [ -f gitleaks.json ]; then
+              count="$(jq 'length' gitleaks.json 2>/dev/null || echo 0)"
+              if [ "$count" = "0" ]; then
+                echo "Sin secretos detectados en el rango indicado."
+              else
+                echo "${count} posible(s) secreto(s); detalle en gitleaks.json (artefacto)."
+              fi
+            elif [ "${{ steps.gitleaks.outputs.leaks-detected }}" = "true" ]; then
+              echo "Gitleaks detectó secretos; revisa los logs del job."
+            else
+              echo "Sin secretos detectados."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Gitleaks output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gitleaks-output
+          path: |
+            gitleaks.txt
+            gitleaks.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   terraform:
     name: Terraform Validate and Plan
@@ -297,6 +355,13 @@ jobs:
         with:
           name: checkov-output
 
+      - name: Download Gitleaks output
+        if: always() && needs.gitleaks.result != 'skipped'
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: gitleaks-output
+
       - name: Comment PR
         uses: actions/github-script@v8
         env:
@@ -346,7 +411,34 @@ jobs:
               ? '_Omitido: las comprobaciones previas no pasaron._'
               : readFile(planPath, { maxLength: 48000, tailLength: 12000 });
             const tflintOutput = readFile('tflint.txt', { maxLength: 8000 });
-            const checkovOutput = readFile('checkov.txt', { maxLength: 8000 });
+            const checkovOutput = (() => {
+              const cli = readFile('checkov.txt', { maxLength: 8000 });
+              if (cli !== 'Output not available' && cli.trim() !== '') return cli;
+              try {
+                const sarif = JSON.parse(fs.readFileSync('results.sarif', 'utf8'));
+                const count = (sarif.runs || []).flatMap((run) => run.results || []).length;
+                return count === 0
+                  ? 'Escaneo Terraform completado sin hallazgos fallidos.'
+                  : `Checkov: ${count} hallazgo(s). Ver artefacto checkov-output (results.sarif).`;
+              } catch {
+                return 'Checkov completado. Ver job summary o artefacto checkov-output.';
+              }
+            })();
+            const gitleaksOutput = (() => {
+              const log = readFile('gitleaks.txt', { maxLength: 4000 });
+              if (log !== 'Output not available' && log.trim() !== '') return log;
+              try {
+                const findings = JSON.parse(fs.readFileSync('gitleaks.json', 'utf8'));
+                if (!Array.isArray(findings) || findings.length === 0) {
+                  return 'Sin secretos detectados en el rango escaneado.';
+                }
+                return JSON.stringify(findings, null, 2).slice(0, 8000);
+              } catch {
+                return status(process.env.GITLEAKS_STATUS) === 'success'
+                  ? 'Sin secretos detectados.'
+                  : 'Gitleaks falló; revisa los logs del workflow.';
+              }
+            })();
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const updatedAt = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
@@ -389,6 +481,15 @@ jobs:
               '',
               '```',
               checkovOutput,
+              '```',
+              '',
+              '</details>',
+              '',
+              '<details>',
+              '<summary>Gitleaks output</summary>',
+              '',
+              '```',
+              gitleaksOutput,
               '```',
               '',
               '</details>',
