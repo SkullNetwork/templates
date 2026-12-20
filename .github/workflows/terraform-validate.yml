@@ -58,48 +58,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Pull Checkov image
+        run: docker pull -q ghcr.io/bridgecrewio/checkov:3.4.15 >/dev/null
+
       - name: Checkov scan
         id: checkov
         shell: bash
         run: |
           set +o pipefail
-          scan_args=(-d . --framework terraform --download-external-modules true)
-          # bridgecrewio/checkov-action deja checkov.txt vacío si se pide cli+sarif a la vez.
+          scan_args=(-d . --framework terraform --download-external-modules true --quiet)
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/repo" \
             -w /repo \
             ghcr.io/bridgecrewio/checkov:3.4.15 \
-            "${scan_args[@]}" --output cli 2>&1 | tee checkov.txt
+            "${scan_args[@]}" --output cli 2>&1 | tee checkov.raw.txt
           CHK_EXIT=${PIPESTATUS[0]}
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/repo" \
             -w /repo \
             ghcr.io/bridgecrewio/checkov:3.4.15 \
-            "${scan_args[@]}" --output sarif --output-file-path results.sarif
+            -d . --framework terraform --download-external-modules true \
+            --output sarif --output-file-path results.sarif
           exit "$CHK_EXIT"
+
+      - name: Summarize Checkov output
+        if: always()
+        uses: SkullNetwork/templates/.github/actions/summarize-scan-output@stable
+        with:
+          mode: checkov
+          input-file: checkov.raw.txt
+          output-file: checkov.txt
 
       - name: Checkov job summary
         if: always()
         run: |
           {
             echo "### Checkov"
-            findings=0
-            if [ -f results.sarif ] && command -v jq >/dev/null 2>&1; then
-              findings="$(jq '[.runs[]? | .results[]?] | length' results.sarif 2>/dev/null || echo 0)"
-            fi
             if [ -s checkov.txt ]; then
-              echo "_Hallazgos en SARIF: ${findings}_"
               echo '```'
-              head -c 120000 checkov.txt
-              if [ "$(wc -c < checkov.txt)" -gt 120000 ]; then
-                echo ""
-                echo "... (salida truncada; ver artefacto checkov-output)"
-              fi
+              cat checkov.txt
               echo '```'
-            elif [ "$findings" = "0" ]; then
-              echo "Escaneo Terraform completado sin hallazgos fallidos."
             else
-              echo "Checkov reportó ${findings} hallazgo(s). Revisa el artefacto **checkov-output** (results.sarif)."
+              echo "Terraform IaC: sin hallazgos fallidos."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -110,6 +110,7 @@ jobs:
           name: checkov-output
           path: |
             checkov.txt
+            checkov.raw.txt
             results.sarif
           if-no-files-found: ignore
           retention-days: 7
@@ -194,29 +195,16 @@ jobs:
         run: |
           {
             echo "### Gitleaks"
-            range=""
             if [ "${{ github.event_name }}" = "pull_request" ]; then
-              range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+              echo "Rango: \`${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}\`"
             fi
-            if [ -n "$range" ]; then
-              echo "Rango escaneado: \`${range}\`"
-            fi
+            echo '```'
             if [ -s gitleaks.txt ]; then
-              echo '```'
               cat gitleaks.txt
-              echo '```'
-            elif [ -f gitleaks.json ]; then
-              count="$(jq 'length' gitleaks.json 2>/dev/null || echo 0)"
-              if [ "$count" = "0" ]; then
-                echo "Sin secretos detectados en el rango indicado."
-              else
-                echo "${count} posible(s) secreto(s); detalle en gitleaks.json (artefacto)."
-              fi
-            elif [ "${{ steps.gitleaks.outputs.leaks-detected }}" = "true" ]; then
-              echo "Gitleaks detectó secretos; revisa los logs del job."
             else
               echo "Sin secretos detectados."
             fi
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Gitleaks output
@@ -412,32 +400,21 @@ jobs:
               : readFile(planPath, { maxLength: 48000, tailLength: 12000 });
             const tflintOutput = readFile('tflint.txt', { maxLength: 8000 });
             const checkovOutput = (() => {
-              const cli = readFile('checkov.txt', { maxLength: 8000 });
-              if (cli !== 'Output not available' && cli.trim() !== '') return cli;
-              try {
-                const sarif = JSON.parse(fs.readFileSync('results.sarif', 'utf8'));
-                const count = (sarif.runs || []).flatMap((run) => run.results || []).length;
-                return count === 0
-                  ? 'Escaneo Terraform completado sin hallazgos fallidos.'
-                  : `Checkov: ${count} hallazgo(s). Ver artefacto checkov-output (results.sarif).`;
-              } catch {
-                return 'Checkov completado. Ver job summary o artefacto checkov-output.';
+              const summary = readFile('checkov.txt', { maxLength: 8000 });
+              if (summary !== 'Output not available' && summary.trim() !== '') {
+                return summary;
               }
+              return 'Terraform IaC: sin hallazgos fallidos.';
             })();
             const gitleaksOutput = (() => {
-              const log = readFile('gitleaks.txt', { maxLength: 4000 });
-              if (log !== 'Output not available' && log.trim() !== '') return log;
-              try {
-                const findings = JSON.parse(fs.readFileSync('gitleaks.json', 'utf8'));
-                if (!Array.isArray(findings) || findings.length === 0) {
-                  return 'Sin secretos detectados en el rango escaneado.';
-                }
-                return JSON.stringify(findings, null, 2).slice(0, 8000);
-              } catch {
-                return status(process.env.GITLEAKS_STATUS) === 'success'
-                  ? 'Sin secretos detectados.'
-                  : 'Gitleaks falló; revisa los logs del workflow.';
+              const summary = readFile('gitleaks.txt', { maxLength: 4000 });
+              if (summary !== 'Output not available' && summary.trim() !== '') {
+                return summary;
               }
+              if (status(process.env.GITLEAKS_STATUS) !== 'success') {
+                return 'Gitleaks falló; revisa los logs del workflow.';
+              }
+              return 'Sin secretos detectados.';
             })();
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const updatedAt = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';

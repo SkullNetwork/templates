@@ -1,0 +1,27 @@
+name: Summarize scan output
+description: Reduce Gitleaks/Checkov CLI noise for job summary and PR comments.
+
+inputs:
+  mode:
+    description: gitleaks or checkov
+    required: true
+  input-file:
+    description: Raw scanner log file
+    required: true
+  output-file:
+    description: Where to write the summary text
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Write summary
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        INPUT_FILE: ${{ inputs.input-file }}
+        OUTPUT_FILE: ${{ inputs.output-file }}
+      run: |
+        set -euo pipefail
+        script="${{ github.action_path }}/../../scripts/summarize-scan-output.sh"
+        bash "$script" "$MODE" "$INPUT_FILE" > "$OUTPUT_FILE"

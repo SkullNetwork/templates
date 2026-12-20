@@ -31,14 +31,19 @@ runs:
           args+=(--log-opts "$GITLEAKS_LOG_OPTS")
         fi
 
+        docker pull -q ghcr.io/gitleaks/gitleaks:v8.30.1 >/dev/null
+
         set +e
         set +o pipefail
         docker run --rm \
           --volume "$GITHUB_WORKSPACE:/repo" \
           --workdir /repo \
           ghcr.io/gitleaks/gitleaks:v8.30.1 \
-          "${args[@]}" /repo 2>&1 | tee gitleaks.txt
+          "${args[@]}" /repo 2>&1 | tee gitleaks.raw.txt
         status=${PIPESTATUS[0]}
+
+        script="${GITHUB_ACTION_PATH}/../../scripts/summarize-scan-output.sh"
+        bash "$script" gitleaks gitleaks.raw.txt > gitleaks.txt
         set -e
 
         if [[ "$status" -eq 1 ]]; then
