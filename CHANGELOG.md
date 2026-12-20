@@ -1,3 +1,9 @@
+## [1.7.1](https://github.com/SkullNetwork/templates/compare/v1.7.0...v1.7.1) (2026-12-20)
+
+### fix
+
+* remove CALLER_GITHUB_TOKEN secret and use native github.token ([](https://github.com/SkullNetwork/templates/commit/5c8ac0012fe8c1f2d7747a0f3d37c3eaf9a31f6a))
+
 ## [1.7.0](https://github.com/SkullNetwork/templates/compare/v1.6.3...v1.7.0) (2026-12-20)
 
 ### feat
