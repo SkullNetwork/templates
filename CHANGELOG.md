@@ -1,3 +1,10 @@
+## [1.8.0](https://github.com/SkullNetwork/templates/compare/v1.7.1...v1.8.0) (2026-12-20)
+
+### feat
+
+* **terraform:** add Gitleaks summary, artifact upload, and PR comments ([](https://github.com/SkullNetwork/templates/commit/f6dab8e94437a618afa4a2d10a94f6902cdad7c7))
+* **terraform:** add scan output summarizer for Gitleaks and Checkov ([](https://github.com/SkullNetwork/templates/commit/91a9c00a97afae0e8d966dff5784fa8a55f077ba))
+
 ## [1.7.1](https://github.com/SkullNetwork/templates/compare/v1.7.0...v1.7.1) (2026-12-20)
 
 ### fix
