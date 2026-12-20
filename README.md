@@ -13,24 +13,25 @@ jobs:
   validate:
     uses: SkullNetwork/templates/.github/workflows/terraform-validate.yml@stable
     secrets:
-      CALLER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TF_STATE_ENCRYPTION_KEY: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 ```
 
-Because callers and this repository are in different organizations, pass secrets
-explicitly; `secrets: inherit` is limited to the same organization or enterprise.
-Keep caller credentials in the consumer repositories. The `GITHUB_TOKEN` is
-passed under the non-reserved `CALLER_GITHUB_TOKEN` secret name.
+Reusable workflows use the caller repository's `github.token` for checkout,
+PR comments, and state artifacts. You only need to pass secrets that live in the
+consumer repository (encryption keys, Cloudflare tokens, and similar).
 
-The Release workflow uses a dedicated GitHub App token only when releasing this
-repository, so it can bypass the organization ruleset without granting that
-bypass to every workflow. Install the App only on `SkullNetwork/templates`,
-grant it `Contents`, `Issues`, and `Pull requests` write permissions, add it to
-the ruleset bypass list with **Always allow**, and configure the repository
-Actions variable `RELEASE_APP_CLIENT_ID` and secret
-`RELEASE_APP_PRIVATE_KEY`. Calls from consumer repositories continue to use
-their `CALLER_GITHUB_TOKEN`; they do not need the App private key.
+Because callers and this repository are in different organizations, pass those
+secrets explicitly; `secrets: inherit` is limited to the same organization or
+enterprise.
+
+The Release workflow creates a GitHub App installation token only when the
+repository defines the Actions variable `RELEASE_APP_CLIENT_ID` and the secret
+`RELEASE_APP_PRIVATE_KEY`. Use that on repos whose org rulesets block the
+default `GITHUB_TOKEN` from semantic-release. Install the App on that
+repository, grant `Contents`, `Issues`, and `Pull requests` write, add the App
+to the ruleset bypass list, and set the variable and secret on the same repo.
+Consumer repositories without those settings keep using `github.token`.
 
 The callers reference the movable `stable` tag. After testing a release, run the
 Release workflow in this repository and promote the latest release, `main`, or a

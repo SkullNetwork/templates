@@ -3,8 +3,6 @@ name: Terraform Validate
 on:
   workflow_call:
     secrets:
-      CALLER_GITHUB_TOKEN:
-        required: true
       TF_STATE_ENCRYPTION_KEY:
         required: true
       CLOUDFLARE_API_TOKEN:
@@ -192,7 +190,7 @@ jobs:
           encryption_key: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
           operation: download
           location: artifact
-          github_token: ${{ secrets.CALLER_GITHUB_TOKEN }}
+          github_token: ${{ github.token }}
         continue-on-error: true
 
       - name: Setup Terraform

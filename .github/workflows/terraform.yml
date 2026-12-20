@@ -3,8 +3,6 @@ name: Terraform
 on:
   workflow_call:
     secrets:
-      CALLER_GITHUB_TOKEN:
-        required: true
       TF_STATE_ENCRYPTION_KEY:
         required: true
       CLOUDFLARE_API_TOKEN:
@@ -37,7 +35,7 @@ jobs:
           encryption_key: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
           operation: download
           location: artifact
-          github_token: ${{ secrets.CALLER_GITHUB_TOKEN }}
+          github_token: ${{ github.token }}
         continue-on-error: true
 
       - name: Setup Terraform
@@ -163,7 +161,7 @@ jobs:
       - name: Await manual approval
         uses: trstringer/manual-approval@v1
         with:
-          secret: ${{ secrets.CALLER_GITHUB_TOKEN }}
+          secret: ${{ github.token }}
           approvers: ${{ vars.TF_APPROVERS }}
           minimum-approvals: 1
           issue-title: "Aprobar Terraform Apply — ${{ github.ref_name }} (run #${{ github.run_number }})"
@@ -189,7 +187,7 @@ jobs:
           encryption_key: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
           operation: download
           location: artifact
-          github_token: ${{ secrets.CALLER_GITHUB_TOKEN }}
+          github_token: ${{ github.token }}
         continue-on-error: true
 
       - name: Setup Terraform
@@ -214,4 +212,4 @@ jobs:
           encryption_key: ${{ secrets.TF_STATE_ENCRYPTION_KEY }}
           operation: upload
           location: artifact
-          github_token: ${{ secrets.CALLER_GITHUB_TOKEN }}
+          github_token: ${{ github.token }}
