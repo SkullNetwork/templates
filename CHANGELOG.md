@@ -1,3 +1,9 @@
+## [1.7.0](https://github.com/SkullNetwork/templates/compare/v1.6.3...v1.7.0) (2026-12-20)
+
+### feat
+
+* **terraform:** enhance terraform validation workflow with detailed summaries and checkov output ([](https://github.com/SkullNetwork/templates/commit/b15d140b4a81277a385de5be20484ee3249d2eb7))
+
 ## [1.6.3](https://github.com/SkullNetwork/templates/compare/v1.6.2...v1.6.3) (2026-12-08)
 
 ### fix
